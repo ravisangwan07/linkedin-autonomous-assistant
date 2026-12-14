@@ -711,7 +711,11 @@ class LinkedInWorker:
                 if mode == "live" and not can_apply:
                     break
 
-                page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
+                try:
+                    page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
+                except Exception as exc:
+                    logger.warning("Failed loading job URL %s: %s", job["url"], exc)
+                    continue
                 human_delay(self.min_click_delay, self.max_click_delay)
                 self._check_security_gate(page)
 
@@ -746,7 +750,12 @@ class LinkedInWorker:
                     self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], "skipped_external", job["location"], "external")
                     continue
 
-                ev = self.brain.evaluate_jd(job["title"], job["company"], job["location"], jd_text, self.profile)
+                try:
+                    ev = self.brain.evaluate_jd(job["title"], job["company"], job["location"], jd_text, self.profile)
+                except Exception as exc:
+                    logger.error("Gemini JD evaluation failed for %s (%s): %s", job["title"], job["job_id"], exc)
+                    self.db.log_error("gemini_brain", "evaluate_jd_error", str(exc), context=job["url"])
+                    continue
                 evaluated += 1
 
                 if mode == "dry-run":
@@ -837,7 +846,13 @@ class LinkedInWorker:
 
                 can_note, _ = self.db.can_send_note_this_month(self.monthly_note_cap)
                 use_note = bool(can_note and (account_tier != "free" or is_priority_recruiter(headline)))
-                draft = self.brain.draft_outreach(name, headline or kw, self.profile) if use_note else None
+                draft = None
+                if use_note:
+                    try:
+                        draft = self.brain.draft_outreach(name, headline or kw, self.profile)
+                    except Exception as exc:
+                        logger.warning("Gemini outreach draft failed for %s; falling back to blank connect: %s", name, exc)
+                        use_note = False
                 note_text = draft.connection_note if draft else ""
                 processed += 1
 
@@ -1022,7 +1037,12 @@ class LinkedInWorker:
                     continue
 
                 regex_emails = extract_emails_from_text(post_text)
-                ev = self.brain.evaluate_feed_post(author_name, post_text, regex_emails, self.profile)
+                try:
+                    ev = self.brain.evaluate_feed_post(author_name, post_text, regex_emails, self.profile)
+                except Exception as exc:
+                    logger.warning("Gemini feed evaluation failed for post by %s: %s", author_name, exc)
+                    self.db.log_error("gemini_brain", "evaluate_feed_error", str(exc), context=urn)
+                    continue
                 processed += 1
 
                 all_emails = sorted(set(regex_emails + [e.lower() for e in ev.extracted_emails if "@" in e]))
@@ -1030,7 +1050,12 @@ class LinkedInWorker:
                     self.db.record_feed_post(urn, author_name, author_url, post_text, ev.match_score, False, all_emails, False, False, "skipped_score", ev.reason)
                     continue
 
-                draft = self.brain.draft_outreach(author_name, post_text, self.profile)
+                try:
+                    draft = self.brain.draft_outreach(author_name, post_text, self.profile)
+                except Exception as exc:
+                    logger.warning("Gemini feed outreach draft failed for %s: %s", author_name, exc)
+                    self.db.log_error("gemini_brain", "draft_outreach_error", str(exc), context=urn)
+                    continue
                 if mode == "dry-run":
                     for em in all_emails[:2]:
                         ok_em, msg_em = self.email_sender.send_email(em, draft.email_subject, draft.email_body, attach_resume=True, dry_run=True)
