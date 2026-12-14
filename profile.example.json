@@ -1,0 +1,67 @@
+{
+  "candidate": {
+    "full_name": "Your Full Name",
+    "email": "you@example.com",
+    "phone": "+91-9999999999",
+    "linkedin_url": "https://www.linkedin.com/in/your-handle/",
+    "github_url": "https://github.com/your-username",
+    "account_tier": "free",
+    "current_location": "Bengaluru, India",
+    "total_experience_years": 2.5,
+    "current_ctc_lpa": 8.0,
+    "expected_ctc_lpa": 12.0,
+    "notice_period_days": 30,
+    "notice_period_negotiable_to_days": 15,
+    "serving_notice_period": false,
+    "preferred_locations": ["Remote", "Bengaluru", "Delhi / NCR"],
+    "work_mode_preferences": ["Hybrid", "Remote", "Freelance", "Full-time"],
+    "open_to_relocate": true,
+    "relocation_condition": "Describe relocation flexibility.",
+    "skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Generative AI", "Machine Learning"],
+    "skill_experience": {
+      "Python": "2 Years 6 Months",
+      "FastAPI": "2 Years"
+    },
+    "default_years_for_listed_skills": 2,
+    "resume_headline": "Full Stack & AI/ML Engineer | Python | FastAPI | Generative AI",
+    "resume_summary": "Brief professional summary.",
+    "full_resume_text": "Paste your complete resume text here.",
+    "additional_facts": {
+      "work_authorization_india": "Yes, authorized to work in India",
+      "require_sponsorship": "No"
+    }
+  },
+  "search": {
+    "job_keywords": ["Python Backend Developer", "AI ML Engineer", "Generative AI Engineer", "FastAPI Developer"],
+    "locations": ["Noida", "Gurugram", "Delhi NCR", "Remote"],
+    "easy_apply_only": true,
+    "include_recommended_jobs": true,
+    "recruiter_keywords": ["Technical Recruiter Python AI", "Talent Acquisition AI ML", "HR Manager Software Noida", "Engineering Manager Python"],
+    "feed_keywords": ["hiring Python FastAPI", "hiring AI ML engineer", "hiring Generative AI", "looking for Python developer"],
+    "dealbreakers": ["unpaid"]
+  },
+  "limits": {
+    "daily_apply_cap": 12,
+    "daily_connect_cap": 12,
+    "weekly_connect_cap": 70,
+    "monthly_note_cap": 5,
+    "daily_dm_cap": 8,
+    "daily_like_cap": 10,
+    "daily_email_cap": 15,
+    "min_match_score": 75,
+    "min_action_delay_seconds": 12.0,
+    "max_action_delay_seconds": 28.0,
+    "min_click_delay_seconds": 3.0,
+    "max_click_delay_seconds": 7.0,
+    "max_consecutive_selector_failures": 3,
+    "profile_refresh_interval_days": 7,
+    "dry_run_max_items": 3
+  },
+  "schedule": {
+    "timezone": "Asia/Kolkata",
+    "days_of_week": "mon-sat",
+    "profile_refresh_time": "10:15",
+    "daytime_runs": ["10:15", "12:30", "14:30", "16:30"],
+    "evening_briefing_time": "18:15"
+  }
+}

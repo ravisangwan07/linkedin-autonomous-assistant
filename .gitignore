@@ -1,0 +1,35 @@
+# Environment, secrets & personal candidate data
+.env
+.env.*
+!.env.example
+profile.json
+*.pdf
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Runtime & user data (sensitive session cookies, databases, reports)
+data/chrome_profile/
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/reports/
+data/*.log
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
