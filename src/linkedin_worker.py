@@ -218,6 +218,25 @@ class LinkedInWorker:
             args=["--disable-blink-features=AutomationControlled"],
         )
 
+    @staticmethod
+    def _safe_click(locator: Any, timeout_ms: int = 5000) -> bool:
+        """Click an element, falling back to a DOM JS click if overlays (e.g. #interop-outlet) intercept pointer events."""
+        try:
+            locator.scroll_into_view_if_needed(timeout=3000)
+        except Exception:
+            pass
+        try:
+            locator.click(timeout=timeout_ms)
+            return True
+        except Exception as exc:
+            logger.debug("Normal click intercepted/failed (%s); retrying JS click", exc)
+            try:
+                locator.evaluate("el => el.click()")
+                return True
+            except Exception as js_exc:
+                logger.warning("Click failed even after JS fallback: %s", js_exc)
+                return False
+
     def _record_selector_failure(self, reason: str) -> None:
         count = self.db.increment_selector_failures(reason)
         logger.warning("Selector failure %d/%d: %s", count, self.max_selector_failures, reason)
@@ -536,7 +555,7 @@ class LinkedInWorker:
                     if not q_text or any(skip in q_text.lower() for skip in ("email address", "mobile phone", "phone number", "first name", "last name")):
                         continue
                     ans = self.brain.answer_screening_question(q_text, self.profile, job_title=job["title"], company=job["company"])
-                    if ans.confidence == "low":
+                    if ans.confidence == "low" and not (ans.answer_text or "").strip():
                         self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, "", "low", ans.missing_fact_note, False)
                         self._dismiss_modal(page)
                         return "skipped_low_confidence"
@@ -580,7 +599,7 @@ class LinkedInWorker:
                     if not q_text or not opts or any(skip in q_text.lower() for skip in ("phone country", "email")):
                         continue
                     ans = self.brain.answer_screening_question(q_text, self.profile, options=opts, job_title=job["title"], company=job["company"])
-                    if ans.confidence == "low":
+                    if ans.confidence == "low" and not (ans.answer_text or "").strip():
                         self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, "", "low", ans.missing_fact_note, False)
                         self._dismiss_modal(page)
                         return "skipped_low_confidence"
@@ -607,7 +626,7 @@ class LinkedInWorker:
                     if not q_text or not opts:
                         continue
                     ans = self.brain.answer_screening_question(q_text, self.profile, options=opts, job_title=job["title"], company=job["company"])
-                    if ans.confidence == "low":
+                    if ans.confidence == "low" and not (ans.answer_text or "").strip():
                         self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, "", "low", ans.missing_fact_note, False)
                         self._dismiss_modal(page)
                         return "skipped_low_confidence"
@@ -861,68 +880,74 @@ class LinkedInWorker:
                 if not can_conn:
                     break
 
-                human_delay(self.min_action_delay, self.max_action_delay)
-                connect_btn.click()
-                human_delay(1.5, 3.0)
+                try:
+                    human_delay(self.min_action_delay, self.max_action_delay)
+                    if not self._safe_click(connect_btn):
+                        continue
+                    human_delay(1.5, 3.0)
 
-                body_low = (page.locator("body").inner_text(timeout=1500) or "").lower()
-                if "weekly invitation limit" in body_low:
-                    self.notifier.send_urgent_alert("LinkedIn Weekly Invite Limit Reached", "Paused connections for this run.")
-                    break
+                    body_low = (page.locator("body").inner_text(timeout=1500) or "").lower()
+                    if "weekly invitation limit" in body_low:
+                        self.notifier.send_urgent_alert("LinkedIn Weekly Invite Limit Reached", "Paused connections for this run.")
+                        break
 
-                sent_with_note = False
-                if use_note and note_text:
-                    add_note_btn = self._first_visible(page, ["button:has-text('Add a note')", "button[aria-label*='Add a note']"], timeout_ms=2000)
-                    if add_note_btn is not None:
-                        try:
-                            add_note_btn.click(timeout=5000)
-                            human_delay(1.0, 2.0)
-                            note_box = self._first_visible(page, ["textarea[name='message']", "div[role='dialog'] textarea", "textarea"], timeout_ms=2000)
-                            if note_box is not None:
-                                note_box.fill(note_text)
-                                send_btn = self._first_visible(page, ["button:has-text('Send'):not(:has-text('without'))", "button[aria-label='Send invitation']"], timeout_ms=2000)
-                                if send_btn is not None:
-                                    send_btn.click(timeout=5000)
-                                    sent_with_note = True
-                        except Exception as exc:
-                            logger.warning("Failed sending connection note; falling back/dismissing: %s", exc)
+                    sent_with_note = False
+                    if use_note and note_text:
+                        add_note_btn = self._first_visible(page, ["button:has-text('Add a note')", "button[aria-label*='Add a note']"], timeout_ms=2000)
+                        if add_note_btn is not None:
+                            try:
+                                if self._safe_click(add_note_btn):
+                                    human_delay(1.0, 2.0)
+                                    note_box = self._first_visible(page, ["textarea[name='message']", "div[role='dialog'] textarea", "textarea"], timeout_ms=2000)
+                                    if note_box is not None:
+                                        note_box.fill(note_text)
+                                        send_btn = self._first_visible(page, ["button:has-text('Send'):not(:has-text('without'))", "button[aria-label='Send invitation']"], timeout_ms=2000)
+                                        if send_btn is not None and self._safe_click(send_btn):
+                                            sent_with_note = True
+                            except Exception as exc:
+                                logger.warning("Failed sending connection note; falling back/dismissing: %s", exc)
 
-                if not sent_with_note:
-                    blank_btn = self._first_visible(
-                        page,
-                        ["button:has-text('Send without a note')", "button[aria-label='Send without a note']", "button:text-is('Send')"],
-                        timeout_ms=2500,
-                    )
-                    if blank_btn is not None:
-                        try:
-                            blank_btn.click(timeout=5000)
-                        except Exception as exc:
-                            logger.warning("Failed clicking Send without a note: %s", exc)
+                    if not sent_with_note:
+                        blank_btn = self._first_visible(
+                            page,
+                            ["button:has-text('Send without a note')", "button[aria-label='Send without a note']", "button:text-is('Send')"],
+                            timeout_ms=2500,
+                        )
+                        if blank_btn is not None:
+                            if not self._safe_click(blank_btn):
+                                self._dismiss_modal(page)
+                                continue
+                        else:
                             self._dismiss_modal(page)
                             continue
-                    else:
-                        self._dismiss_modal(page)
-                        continue
 
-                self.db.record_connection(pkey, name, headline, prof_url, "connected", used_note=sent_with_note, note_text=note_text if sent_with_note else "")
-                results.append({"name": name, "headline": headline, "used_note": sent_with_note, "status": "connected"})
+                    self.db.record_connection(pkey, name, headline, prof_url, "connected", used_note=sent_with_note, note_text=note_text if sent_with_note else "")
+                    results.append({"name": name, "headline": headline, "used_note": sent_with_note, "status": "connected"})
+                except (SecurityGateTriggered, CircuitBreakerTripped):
+                    raise
+                except Exception as exc:
+                    logger.warning("Recruiter card iteration failed for %s: %s", name, exc)
+                    self._dismiss_modal(page)
+                    continue
 
         return results
 
     def _send_dm_from_button(self, page: Page, msg_btn: Any, dm_text: str) -> bool:
         try:
-            msg_btn.click()
+            if not self._safe_click(msg_btn):
+                return False
             human_delay(1.5, 3.0)
             box = self._first_visible(page, ["div.msg-form__contenteditable[contenteditable='true']", "div[role='textbox'][contenteditable='true']"], timeout_ms=3000)
             if box is None:
                 return False
-            box.click()
+            self._safe_click(box)
             page.keyboard.type(dm_text, delay=20)
             human_delay(1.0, 2.0)
             send_btn = self._first_visible(page, ["button.msg-form__send-button", "button:has-text('Send')"], timeout_ms=2500)
             if send_btn is None:
                 return False
-            send_btn.click()
+            if not self._safe_click(send_btn):
+                return False
             human_delay(1.5, 3.0)
             return True
         except Exception:
@@ -1027,21 +1052,8 @@ class LinkedInWorker:
                         timeout_ms=1500,
                     )
                     if like_btn is not None:
-                        try:
-                            like_btn.scroll_into_view_if_needed(timeout=3000)
-                        except Exception:
-                            pass
-                        try:
-                            like_btn.click(timeout=5000)
+                        if self._safe_click(like_btn):
                             liked = True
-                        except Exception as exc:
-                            logger.debug("Normal like click failed (%s); retrying JS click", exc)
-                            try:
-                                like_btn.evaluate("el => el.click()")
-                                liked = True
-                            except Exception as js_exc:
-                                logger.warning("Skipping feed post like due to click error: %s", js_exc)
-                        if liked:
                             human_delay(self.min_click_delay, self.max_click_delay)
 
                 for em in all_emails[:2]:
@@ -1064,6 +1076,10 @@ class LinkedInWorker:
                             if msg_btn is not None and self._send_dm_from_button(dm_tab, msg_btn, draft.dm_text):
                                 self.db.record_message(pkey, author_name, author_url, "feed_post", draft.dm_text, "sent")
                                 dm_sent = True
+                        except (SecurityGateTriggered, CircuitBreakerTripped):
+                            raise
+                        except Exception as exc:
+                            logger.warning("Feed DM failed for %s: %s", author_name, exc)
                         finally:
                             dm_tab.close()
 

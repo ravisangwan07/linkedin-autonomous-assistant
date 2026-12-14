@@ -21,10 +21,9 @@ This file documents mandatory architecture, anti-ban, and safety rules for all f
   - Daily Gmail outreach cap (`daily_email_cap`, default `15`)
 - Maintain slow human-like delays (`10–25s` between profile/job actions, `3–8s` between clicks).
 
-## 3. Zero-Hallucination Screening & Outreach Rule
-- Answer Easy Apply screening questions **strictly** from verified facts in `profile.json` (listed skills without explicit duration fall back to `default_years_for_listed_skills`).
-- Unknown/unlisted skills or facts must return `confidence="low"`, skip submission, and be logged for the evening Telegram digest.
-- Outreach DMs and cold emails must never fabricate projects, employers, or skills not in `profile.json`.
+## 3. Best-Effort Screening & Outreach Rule
+- Answer Easy Apply screening questions using verified facts in `profile.json` first, and best candidate-aligned defaults (`default_years_for_listed_skills`, `Yes`/`No` policy, base-city priority, deterministic fallback) for unlisted items so no application is ever dropped for missing info.
+- Outreach DMs and cold emails must stay grounded in real projects, employers, and skills from `profile.json`.
 
 ## 4. Git & Secrets Security
 - Never commit `.env`, `profile.json`, `*.pdf`, `.venv/`, `data/chrome_profile/`, `data/*.db`, or `data/reports/`.

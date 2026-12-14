@@ -86,6 +86,16 @@ class TestWorkerHelpersAndSafety(unittest.TestCase):
         self.assertTrue(is_priority_recruiter("Senior Technical Recruiter @ AI Lab"))
         self.assertFalse(is_priority_recruiter("Software Intern"))
 
+    def test_best_effort_screening_fallbacks(self) -> None:
+        candidate = self.profile["candidate"]
+        self.assertEqual(GeminiBrain._fallback_screening_answer("Middle name", candidate), "N/A")
+        self.assertEqual(GeminiBrain._fallback_screening_answer("How many years of experience with Rust?", candidate), "2")
+        self.assertEqual(GeminiBrain._fallback_screening_answer("Have you previously applied to Infosys?", candidate), "No")
+        self.assertEqual(
+            GeminiBrain._fallback_screening_answer("Preferred base city?", candidate, ["Pune", "Gurugram", "Bengaluru"]),
+            "Gurugram",
+        )
+
     def test_circuit_breaker_trips_at_three(self) -> None:
         notifier = MagicMock(spec=Notifier)
         worker = LinkedInWorker(self.profile, self.db, None, notifier, chrome_profile_dir=Path(self.tmp.name) / "chrome")
@@ -167,8 +177,8 @@ class TestLiveIntegrations(unittest.TestCase):
         self.assertEqual(listed_qa.confidence, "high")
 
         unknown_qa = self.brain.answer_screening_question("How many years of experience do you have in Rust?", self.profile)
-        self.assertEqual(unknown_qa.confidence, "low")
-        self.assertEqual(unknown_qa.answer_text, "")
+        self.assertEqual(unknown_qa.confidence, "high")
+        self.assertTrue(bool(unknown_qa.answer_text.strip()))
 
     def test_gmail_self_test_with_resume(self) -> None:
         ok, msg = self.gmail.send_self_test()
