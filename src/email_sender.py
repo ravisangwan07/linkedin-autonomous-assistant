@@ -36,18 +36,20 @@ class GmailSender:
         body: str,
         attach_resume: bool = True,
         dry_run: bool = False,
+        resume_pdf_path: str | Path | None = None,
     ) -> tuple[bool, str]:
         """Validate and send an email with optional Resume.pdf attachment."""
         recipient = to_email.strip()
+        chosen_pdf = Path(resume_pdf_path) if resume_pdf_path else self.resume_pdf_path
         if not EMAIL_REGEX.match(recipient):
             return False, f"Invalid recipient email: {recipient}"
         if not self.is_configured():
             return False, "GMAIL_ADDRESS or GMAIL_APP_PASSWORD is missing in .env"
-        if attach_resume and not self.resume_pdf_path.exists():
-            return False, f"Resume attachment not found at {self.resume_pdf_path}"
+        if attach_resume and not chosen_pdf.exists():
+            return False, f"Resume attachment not found at {chosen_pdf}"
 
         if dry_run:
-            return True, f"dry_run validated (attachment={self.resume_pdf_path.name if attach_resume else 'none'})"
+            return True, f"dry_run validated (attachment={chosen_pdf.name if attach_resume else 'none'})"
 
         msg = EmailMessage()
         msg["Subject"] = subject.strip()
@@ -56,12 +58,12 @@ class GmailSender:
         msg.set_content(body.strip())
 
         if attach_resume:
-            pdf_bytes = self.resume_pdf_path.read_bytes()
+            pdf_bytes = chosen_pdf.read_bytes()
             msg.add_attachment(
                 pdf_bytes,
                 maintype="application",
                 subtype="pdf",
-                filename=self.resume_pdf_path.name,
+                filename=chosen_pdf.name,
             )
 
         try:

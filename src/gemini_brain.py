@@ -63,6 +63,10 @@ class GeminiBrain:
         if not self.api_key:
             raise ValueError("GEMINI_API_KEY is required.")
         self.model_name = (model_name or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")).strip()
+        self.fallback_models = [
+            m.strip() for m in os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite,gemini-3.5-flash,gemini-3.6-flash").split(",")
+            if m.strip()
+        ]
         self.client = genai.Client(api_key=self.api_key)
 
     def _generate_structured(
@@ -70,13 +74,16 @@ class GeminiBrain:
         prompt: str,
         schema: type[BaseModel],
         system_instruction: str,
-        max_attempts: int = 4,
+        max_attempts: int = 5,
     ) -> Any:
         last_exc: Exception | None = None
+        candidates = [self.model_name] + [m for m in self.fallback_models if m != self.model_name]
+        model_idx = 0
         for attempt in range(1, max_attempts + 1):
+            active_model = candidates[min(model_idx, len(candidates) - 1)]
             try:
                 response = self.client.models.generate_content(
-                    model=self.model_name,
+                    model=active_model,
                     contents=prompt,
                     config=types.GenerateContentConfig(
                         system_instruction=system_instruction,
@@ -91,6 +98,11 @@ class GeminiBrain:
             except genai_errors.APIError as exc:
                 last_exc = exc
                 status_code = getattr(exc, "code", None)
+                if status_code in (429, 404) and model_idx + 1 < len(candidates):
+                    model_idx += 1
+                    logger.warning("Gemini model %s unavailable (%s); falling back to %s", active_model, status_code, candidates[model_idx])
+                    time.sleep(0.5)
+                    continue
                 if status_code not in (429, 500, 502, 503, 504) or attempt == max_attempts:
                     raise
                 delay = (2 ** attempt) + random.uniform(0.2, 1.0)

@@ -9,6 +9,8 @@ import logging
 import os
 import random
 import re
+import subprocess
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -506,7 +508,38 @@ class LinkedInWorker:
         self._record_selector_failure(f"No job cards matched on {url}")
         return []
 
-    def _handle_easy_apply_modal(self, page: Page, job: dict[str, str]) -> str:
+    @staticmethod
+    def _get_tailored_resume_path(title: str, company: str, jd_text: str) -> Path | None:
+        """Generate or reuse a cached JD-tailored PDF resume via career-ops-assistant (fallback None on error)."""
+        career_dir = Path(__file__).resolve().parents[2] / "career-ops-assistant"
+        py_bin = career_dir / ".venv/bin/python"
+        cli = career_dir / "resume_cli.py"
+        if not py_bin.exists() or not cli.exists():
+            return None
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8", delete=False) as tf:
+                tf.write(jd_text or title)
+                tmp_path = Path(tf.name)
+            proc = subprocess.run(
+                [str(py_bin), str(cli), "--title", title or "Software Engineer", "--company", company or "", "--jd-file", str(tmp_path)],
+                capture_output=True,
+                text=True,
+                timeout=45,
+                check=False,
+            )
+            if proc.returncode == 0:
+                out = Path((proc.stdout or "").strip().splitlines()[-1])
+                if out.exists():
+                    return out
+        except Exception as exc:
+            logger.debug("Tailored resume fallback to default Resume.pdf: %s", exc)
+        finally:
+            if tmp_path and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+        return None
+
+    def _handle_easy_apply_modal(self, page: Page, job: dict[str, str], tailored_resume_path: Path | None = None) -> str:
         """Step through Easy Apply modal answering questions strictly from profile.json."""
         assert self.brain is not None
         action_btn_sel = (
@@ -518,11 +551,22 @@ class LinkedInWorker:
         if anchor_btn is None:
             return "failed"
 
+        uploaded_tailored = False
         for _ in range(8):
             anchor_btn = self._first_visible(page, [action_btn_sel], timeout_ms=3500)
             if anchor_btn is None:
                 break
             modal = anchor_btn.locator("xpath=ancestor::div[4]")
+            if not uploaded_tailored and tailored_resume_path and tailored_resume_path.exists():
+                try:
+                    file_inp = modal.locator("input[type='file']").first
+                    if file_inp.count() > 0:
+                        file_inp.set_input_files(str(tailored_resume_path))
+                        uploaded_tailored = True
+                        logger.info("Uploaded tailored resume PDF %s for %s", tailored_resume_path.name, job["title"])
+                        human_delay(1.0, 2.0)
+                except Exception as exc:
+                    logger.debug("Easy Apply file upload skipped: %s", exc)
 
             # 1. Empty text / number / textarea inputs
             text_inputs = modal.locator("input[type='text'], input[type='number'], textarea")
@@ -742,12 +786,12 @@ class LinkedInWorker:
                     timeout_ms=2500,
                 )
                 if easy_btn is None:
-                    self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], "skipped_external", job["location"], "external")
+                    self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], "skipped_external", job["location"], "external", jd_text=jd_text)
                     continue
 
                 btn_text = (easy_btn.inner_text(timeout=1000) or "").lower()
                 if "easy apply" not in btn_text and "apply" not in btn_text:
-                    self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], "skipped_external", job["location"], "external")
+                    self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], "skipped_external", job["location"], "external", jd_text=jd_text)
                     continue
 
                 try:
@@ -771,10 +815,11 @@ class LinkedInWorker:
                     self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], "skipped_score", job["location"], "easy_apply", ev.match_score, ev.reason, jd_text)
                     continue
 
+                tailored_pdf = self._get_tailored_resume_path(job["title"], job["company"], jd_text)
                 human_delay(self.min_action_delay, self.max_action_delay)
                 easy_btn.click()
                 human_delay(2.0, 4.0)
-                outcome = self._handle_easy_apply_modal(page, job)
+                outcome = self._handle_easy_apply_modal(page, job, tailored_resume_path=tailored_pdf)
                 self.db.record_job(job["job_id"], job["title"], job["company"], job["url"], outcome, job["location"], "easy_apply", ev.match_score, ev.reason, jd_text)
                 results.append({**job, "match_score": ev.match_score, "status": outcome, "reason": ev.reason})
 
@@ -1081,11 +1126,21 @@ class LinkedInWorker:
                             liked = True
                             human_delay(self.min_click_delay, self.max_click_delay)
 
+                tailored_pdf = None
+                if any(em for em in all_emails[:2]):
+                    tailored_pdf = self._get_tailored_resume_path(draft.email_subject or "Python AI Engineer", author_name, post_text)
                 for em in all_emails[:2]:
                     can_em, _ = self.db.can_email_today(self.daily_email_cap)
                     if not can_em or self.db.has_emailed_recipient(em):
                         continue
-                    ok_em, err_em = self.email_sender.send_email(em, draft.email_subject, draft.email_body, attach_resume=True, dry_run=False)
+                    ok_em, err_em = self.email_sender.send_email(
+                        em,
+                        draft.email_subject,
+                        draft.email_body,
+                        attach_resume=True,
+                        dry_run=False,
+                        resume_pdf_path=tailored_pdf,
+                    )
                     self.db.record_email(em, draft.email_subject, draft.email_body, "sent" if ok_em else "failed", urn, author_name, "" if ok_em else err_em)
 
                 dm_sent = False
