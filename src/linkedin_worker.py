@@ -1092,23 +1092,57 @@ class LinkedInWorker:
 
     def _send_dm_from_button(self, page: Page, msg_btn: Any, dm_text: str) -> bool:
         try:
+            href = (msg_btn.get_attribute("href") or "").lower()
+            if "upsellslot=" in href or "premium" in href:
+                logger.info("Skipping locked/InMail Message button (Free tier upsell link).")
+                return False
             if not self._safe_click(msg_btn):
                 return False
             human_delay(1.5, 3.0)
-            box = self._first_visible(page, ["div.msg-form__contenteditable[contenteditable='true']", "div[role='textbox'][contenteditable='true']"], timeout_ms=3000)
+
+            msg_root = self._first_visible(
+                page,
+                [".msg-overlay-conversation-bubble", ".msg-convo-wrapper", "form.msg-form"],
+                timeout_ms=3000,
+            )
+            if msg_root is None:
+                return False
+
+            root_txt = (msg_root.inner_text(timeout=1500) or "").lower()
+            if any(w in root_txt for w in ("try premium", "reactivate premium", "unlock with", "upgrade to", "inmail credit")):
+                logger.info("Messaging overlay gated by Premium/InMail; skipping DM.")
+                self._dismiss_modal(page)
+                return False
+
+            box = self._first_visible(msg_root, ["div.msg-form__contenteditable[contenteditable='true']"], timeout_ms=2500)
             if box is None:
                 return False
             self._safe_click(box)
             page.keyboard.type(dm_text, delay=20)
             human_delay(1.0, 2.0)
-            send_btn = self._first_visible(page, ["button.msg-form__send-button", "button:has-text('Send')"], timeout_ms=2500)
-            if send_btn is None:
+
+            send_btn = self._first_visible(
+                msg_root,
+                [
+                    "button.msg-form__send-button:not([disabled])",
+                    "form.msg-form button[type='submit']:not([disabled])",
+                ],
+                timeout_ms=2500,
+            )
+            if send_btn is None or send_btn.is_disabled():
+                logger.info("LinkedIn Send button missing or disabled; DM not sent.")
                 return False
-            if not self._safe_click(send_btn):
+            send_btn.click(timeout=3000)
+            human_delay(2.0, 3.5)
+
+            # Verify message actually sent (compose box cleared)
+            remaining = (box.inner_text(timeout=1000) or "").strip()
+            if len(remaining) >= 10:
+                logger.warning("DM compose box did not clear after Send click; marking DM unsent.")
                 return False
-            human_delay(1.5, 3.0)
             return True
-        except Exception:
+        except Exception as exc:
+            logger.debug("DM send aborted: %s", exc)
             return False
 
     def _run_feed_and_outreach(self, page: Page, mode: str, max_items: int | None) -> list[dict[str, Any]]:
@@ -1250,7 +1284,15 @@ class LinkedInWorker:
                         try:
                             dm_tab.goto(author_url, wait_until="domcontentloaded", timeout=30000)
                             human_delay(self.min_click_delay, self.max_click_delay)
-                            msg_btn = self._first_visible(dm_tab, ["main button:has-text('Message')", "button.artdeco-button:has-text('Message')"], timeout_ms=2500)
+                            msg_btn = self._first_visible(
+                                dm_tab,
+                                [
+                                    "main button:has-text('Message')",
+                                    "button.artdeco-button:has-text('Message')",
+                                    "main a:has-text('Message')",
+                                ],
+                                timeout_ms=2500,
+                            )
                             if msg_btn is not None and self._send_dm_from_button(dm_tab, msg_btn, draft.dm_text):
                                 self.db.record_message(pkey, author_name, author_url, "feed_post", draft.dm_text, "sent")
                                 dm_sent = True
