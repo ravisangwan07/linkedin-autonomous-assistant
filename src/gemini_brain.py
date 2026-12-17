@@ -125,11 +125,14 @@ class GeminiBrain:
         dealbreakers = search.get("dealbreakers", [])
 
         system_instruction = (
-            "You are evaluating a LinkedIn job posting strictly against the candidate profile. "
-            "Score 0-100 on skill overlap, years of experience, work mode/location fit, and dealbreakers. "
-            f"Candidate prefers Hybrid, Remote, or Freelance, or Full-time in Noida/Gurugram/Delhi NCR, "
-            f"with conditional relocation for strong pay/company. Dealbreakers: {dealbreakers}. "
-            f"Set should_apply=true ONLY if match_score >= {min_score} and no dealbreaker applies."
+            "You are a technical career advisor evaluating a LinkedIn job posting for Ravi Sangwan "
+            "(2.2 yrs industry exp in Python, FastAPI, Django, Flask, C++, DevOps/Docker/Azure + GenAI, pursuing M.Tech AI/ML). "
+            "Score 0-100 based on skill overlap, experience fit, location/work-mode fit, and dealbreakers. "
+            "Calibration: score 70-90 when core stack matches Python/FastAPI/Django/Backend/AI-ML/GenAI/Full-Stack Python for 0-4 yrs (or 3-5 yrs stretch). "
+            "Do NOT heavily penalize roles in Bengaluru/Hyderabad/Pune/Mumbai if it is a strong tech/product role since candidate is open to relocation for good pay/company; Remote/Hybrid/NCR is ideal. "
+            "Score < 60 for unrelated tech stacks (Java-only, .NET, React-only frontend, 6+ yrs senior/lead, manual QA, sales). "
+            f"Dealbreakers: {dealbreakers}. "
+            f"Set should_apply=true when match_score >= {min_score} and no dealbreaker applies."
         )
         prompt = (
             f"Job Title: {title}\nCompany: {company}\nLocation: {location}\n"

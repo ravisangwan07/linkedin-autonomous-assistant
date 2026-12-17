@@ -539,8 +539,51 @@ class LinkedInWorker:
                 tmp_path.unlink(missing_ok=True)
         return None
 
+    @staticmethod
+    def _select_option_fuzzy(sel_inp: Any, opts: list[str], desired: str) -> str | None:
+        """Select the best matching <option> label using exact, normalized, or partial matching."""
+        target = (desired or "").strip()
+        if not opts:
+            return None
+        for opt in opts:
+            if opt == target:
+                sel_inp.select_option(label=opt)
+                return opt
+        low_target = target.lower()
+        for opt in opts:
+            if opt.strip().lower() == low_target:
+                sel_inp.select_option(label=opt)
+                return opt
+        for opt in opts:
+            opt_low = opt.strip().lower()
+            if low_target and (low_target in opt_low or opt_low in low_target):
+                sel_inp.select_option(label=opt)
+                return opt
+        for opt in opts:
+            if opt.strip().lower() in ("yes", "yes, i do", "yes, i have"):
+                sel_inp.select_option(label=opt)
+                return opt
+        sel_inp.select_option(label=opts[0])
+        return opts[0]
+
+    def _resolve_easy_apply_modal(self, page: Page, anchor_btn: Any) -> Any:
+        """Locate the full Easy Apply dialog container instead of a narrow footer wrapper."""
+        root = self._first_visible(
+            page,
+            [
+                "div[data-test-modal-id='easy-apply-modal']",
+                "div.jobs-easy-apply-modal",
+                "div.artdeco-modal[role='dialog']",
+                "div[role='dialog']",
+            ],
+            timeout_ms=2000,
+        )
+        if root is not None:
+            return root
+        return anchor_btn.locator("xpath=ancestor::div[6]")
+
     def _handle_easy_apply_modal(self, page: Page, job: dict[str, str], tailored_resume_path: Path | None = None) -> str:
-        """Step through Easy Apply modal answering questions strictly from profile.json."""
+        """Step through Easy Apply modal answering questions from profile.json and candidate defaults."""
         assert self.brain is not None
         action_btn_sel = (
             "button:has-text('Submit application'), button[aria-label*='Submit application'], "
@@ -552,11 +595,11 @@ class LinkedInWorker:
             return "failed"
 
         uploaded_tailored = False
-        for _ in range(8):
+        for step_idx in range(12):
             anchor_btn = self._first_visible(page, [action_btn_sel], timeout_ms=3500)
             if anchor_btn is None:
                 break
-            modal = anchor_btn.locator("xpath=ancestor::div[4]")
+            modal = self._resolve_easy_apply_modal(page, anchor_btn)
             if not uploaded_tailored and tailored_resume_path and tailored_resume_path.exists():
                 try:
                     file_inp = modal.locator("input[type='file']").first
@@ -569,17 +612,17 @@ class LinkedInWorker:
                     logger.debug("Easy Apply file upload skipped: %s", exc)
 
             # 1. Empty text / number / textarea inputs
-            text_inputs = modal.locator("input[type='text'], input[type='number'], textarea")
+            text_inputs = modal.locator("input:not([type]), input[type='text'], input[type='number'], textarea")
             for idx in range(text_inputs.count()):
                 inp = text_inputs.nth(idx)
                 try:
-                    if not inp.is_visible():
+                    if not inp.is_visible() or inp.is_disabled():
                         continue
                     cur = (inp.input_value(timeout=800) or "").strip()
                     if cur:
                         continue
                     block_text = ""
-                    for anc in ("xpath=ancestor::div[3]", "xpath=ancestor::div[2]"):
+                    for anc in ("xpath=ancestor::div[3]", "xpath=ancestor::div[2]", "xpath=ancestor::div[1]"):
                         try:
                             candidate = (inp.locator(anc).inner_text(timeout=1000) or "").strip()
                         except Exception:
@@ -590,6 +633,7 @@ class LinkedInWorker:
                             and not re.search(r"\bof \d+ characters\b", ln.lower())
                             and "invalid input" not in ln.lower()
                             and not ln.lower().startswith("enter a valid")
+                            and not ln.lower().startswith("please enter")
                             and not re.match(r"^\d+/\d+$", ln.strip())
                         ]
                         if q_lines:
@@ -613,7 +657,7 @@ class LinkedInWorker:
             for idx in range(selects.count()):
                 sel_inp = selects.nth(idx)
                 try:
-                    if not sel_inp.is_visible():
+                    if not sel_inp.is_visible() or sel_inp.is_disabled():
                         continue
                     cur_val = (sel_inp.input_value(timeout=800) or "").strip().lower()
                     if cur_val and "select an option" not in cur_val:
@@ -631,6 +675,7 @@ class LinkedInWorker:
                         if ln.strip()
                         and "invalid input" not in ln.lower()
                         and not ln.lower().startswith("enter a valid")
+                        and not ln.lower().startswith("please make a selection")
                         and not re.match(r"^\d+/\d+$", ln.strip())
                     ]
                     block_text = "\n".join(sel_lines).strip()
@@ -647,8 +692,8 @@ class LinkedInWorker:
                         self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, "", "low", ans.missing_fact_note, False)
                         self._dismiss_modal(page)
                         return "skipped_low_confidence"
-                    sel_inp.select_option(label=ans.answer_text)
-                    self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, ans.answer_text, "high", "", True)
+                    chosen = self._select_option_fuzzy(sel_inp, opts, ans.answer_text)
+                    self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, chosen or ans.answer_text, "high", "", True)
                 except Exception:
                     continue
 
@@ -674,11 +719,47 @@ class LinkedInWorker:
                         self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, "", "low", ans.missing_fact_note, False)
                         self._dismiss_modal(page)
                         return "skipped_low_confidence"
+                    matched = False
+                    ans_low = ans.answer_text.strip().lower()
                     for i in range(lbls.count()):
-                        if (lbls.nth(i).inner_text(timeout=600) or "").strip().lower() == ans.answer_text.strip().lower():
-                            lbls.nth(i).click()
+                        lbl_txt = (lbls.nth(i).inner_text(timeout=600) or "").strip().lower()
+                        if lbl_txt == ans_low or (ans_low and ans_low in lbl_txt):
+                            try:
+                                lbls.nth(i).click(force=True)
+                            except Exception:
+                                radios.nth(i).check(force=True)
+                            matched = True
                             break
+                    if not matched and radios.count() > 0:
+                        try:
+                            lbls.first.click(force=True)
+                        except Exception:
+                            radios.first.check(force=True)
                     self.db.log_screening_qa(job["job_id"], job["title"], job["company"], q_text, ans.answer_text, "high", "", True)
+                except Exception:
+                    continue
+
+            # 4. Unchecked required/consent/acknowledgment checkboxes inside modal
+            checkboxes = modal.locator("input[type='checkbox']")
+            for idx in range(checkboxes.count()):
+                cb = checkboxes.nth(idx)
+                try:
+                    if not cb.is_visible() or cb.is_checked():
+                        continue
+                    cb_id = cb.get_attribute("id") or ""
+                    lbl_txt = ""
+                    if cb_id:
+                        lbl = modal.locator(f"label[for='{cb_id}']").first
+                        if lbl.count() > 0:
+                            lbl_txt = (lbl.inner_text(timeout=600) or "").strip()
+                    if not lbl_txt:
+                        try:
+                            lbl_txt = (cb.locator("xpath=ancestor::div[1]").inner_text(timeout=600) or "").strip()
+                        except Exception:
+                            lbl_txt = ""
+                    if "follow" in lbl_txt.lower():
+                        continue
+                    cb.check(force=True)
                 except Exception:
                     continue
 
@@ -687,6 +768,7 @@ class LinkedInWorker:
             if submit_btn is not None:
                 submit_btn.click()
                 human_delay(2.5, 4.0)
+                self._dismiss_modal(page)
                 return "applied"
 
             next_btn = self._first_visible(
@@ -703,15 +785,17 @@ class LinkedInWorker:
                 next_btn.click()
                 human_delay(1.5, 3.0)
                 continue
+            logger.warning("Easy Apply stalled at step %d for %s (%s): no Next/Review/Submit button", step_idx, job["title"], job["job_id"])
             break
 
+        logger.warning("Easy Apply failed cleanly for %s (%s); dismissing modal.", job["title"], job["job_id"])
         self._dismiss_modal(page)
         return "failed"
 
     @staticmethod
     def _dismiss_modal(page: Page) -> None:
         try:
-            for sel in ("button[aria-label='Dismiss']", "button:has-text('Dismiss')", "button[aria-label='Close']"):
+            for sel in ("button[aria-label='Dismiss']", "button:has-text('Dismiss')", "button:has-text('Done')", "button[aria-label='Close']"):
                 close_btn = page.locator(sel).first
                 if close_btn.count() > 0 and close_btn.is_visible():
                     close_btn.click()
@@ -727,9 +811,23 @@ class LinkedInWorker:
         assert self.brain is not None
         search_cfg = self.profile.get("search", {})
         keywords: list[str] = search_cfg.get("job_keywords", [])
-        locations: list[str] = search_cfg.get("locations", [""])
+        locations: list[str] = search_cfg.get("locations", [""]) or [""]
         easy_only = bool(search_cfg.get("easy_apply_only", True))
-        urls = [build_job_search_url(k, locations[0] if locations else "", easy_only) for k in keywords]
+        # Rotate across ALL configured locations (Noida, Gurugram, Delhi NCR, Remote) so runs don't stall on a single city
+        hour_offset = datetime.now(ZoneInfo("Asia/Kolkata")).hour % len(locations)
+        rotated_locs = locations[hour_offset:] + locations[:hour_offset]
+        urls: list[str] = []
+        seen_urls: set[str] = set()
+        for loc in rotated_locs[:3]:
+            for k in keywords:
+                u = build_job_search_url(k, loc, easy_only)
+                if u not in seen_urls:
+                    seen_urls.add(u)
+                    urls.append(u)
+                if len(urls) >= 8:
+                    break
+            if len(urls) >= 8:
+                break
         if search_cfg.get("include_recommended_jobs", True):
             urls.append(LINKEDIN_RECOMMENDED_JOBS_URL)
 
